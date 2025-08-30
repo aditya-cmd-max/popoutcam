@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ProShot AI Camera</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+            background-color: #000;
+        }
+
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* Shutter Button Animation */
+        .shutter-outer {
+            transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .shutter-outer:active {
+            transform: scale(0.9);
+        }
+
+        .shutter-inner {
+            transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .shutter-outer:active .shutter-inner {
+            transform: scale(0.95);
+        }
+
+        /* Viewfinder Aspect Ratios */
+        #viewfinder-container.aspect-16-9 #viewfinder {
+            padding-top: 56.25%;
+        }
+
+        #viewfinder-container.aspect-4-3 #viewfinder {
+            padding-top: 75%;
+        }
+
+        #viewfinder-container.aspect-1-1 #viewfinder {
+            padding-top: 100%;
+        }
+
+        .capture-flash {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: white;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease-out;
+        }
+
+        /* Pulsating Record Button */
+        @keyframes pulse-red {
+            0%, 100% {
+                transform: scale(1);
+            }
+
+            50% {
+                transform: scale(1.1);
+            }
+        }
+
+        .record-pulse {
+            animation: pulse-red 1s infinite;
+        }
+
+        .control-icon {
+            transition: transform 0.2s ease-in-out, filter 0.2s ease-in-out;
+        }
+
+        .control-icon:active {
+            transform: scale(0.85);
+        }
+
+        /* Sliders for PRO mode */
+        .pro-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            background: #FBBF24;
+            cursor: pointer;
+            border-radius: 50%;
+            margin-top: -6px;
+        }
+
+        .pro-slider::-moz-range-thumb {
+            width: 18px;
+            height: 18px;
+            background: #FBBF24;
+            cursor: pointer;
+            border-radius: 50%;
+        }
+
+        /* Countdown Animation */
+        @keyframes countdown-pop {
+            0% {
+                transform: scale(0.5);
+                opacity: 0;
+            }
+
+            50% {
+                transform: scale(1.2);
+                opacity: 1;
+            }
+
+            100% {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+
+        .countdown-pop {
+            animation: countdown-pop 0.5s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+        }
+
+        /* Gallery Modal transition */
+        .modal {
+            transition: opacity 0.3s ease-in-out, transform 0.3s ease-in-out;
+            transform: scale(0.95);
+            opacity: 0;
+            pointer-events: none;
+            display: none;
+        }
+        
+        .modal.open {
+            transform: scale(1);
+            opacity: 1;
+            pointer-events: auto;
+            display: flex;
+        }
+
+        /* AI Loading Indicator */
+        .ai-loading-pulse {
+            animation: pulse-ring 1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        @keyframes pulse-ring {
+            0% {
+                transform: scale(0.33);
+                opacity: 0.8;
+            }
+            50% {
+                transform: scale(1);
+                opacity: 0;
+            }
+            100% {
+                transform: scale(1.2);
+                opacity: 0;
+            }
+        }
+
+        .ai-loading-pulse-inner {
+          animation: pulse-ring 1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+
+        .shutter-btn-disabled {
+          opacity: 0.5;
+          cursor: not-allowed;
+        }
+    </style>
+</head>
+
+<body class="bg-black overflow-hidden">
+    <!-- Message Box for User Notifications -->
+    <div id="message-box" class="fixed top-4 left-1/2 -translate-x-1/2 bg-white/20 text-white text-sm px-4 py-2 rounded-full backdrop-blur-md z-50 opacity-0 transition-opacity duration-300 pointer-events-none"></div>
+
+    <div id="camera-app" class="relative h-[100dvh] w-screen bg-black flex flex-col justify-center items-center select-none">
+
+        <!-- Viewfinder and Live Video Feed -->
+        <div id="viewfinder-container" class="w-full transition-all duration-300 aspect-4-3">
+            <div id="viewfinder" class="relative w-full overflow-hidden bg-black">
+                <video id="video-feed" class="absolute top-0 left-0 w-full h-full object-cover" playsinline></video>
+                <div id="camera-message" class="absolute inset-0 flex items-center justify-center p-4 text-center hidden">
+                    <p class="text-white text-lg font-medium">Camera access required. Please grant permission.</p>
+                </div>
+                <div id="capture-flash" class="capture-flash"></div>
+                <canvas id="photo-canvas" class="hidden"></canvas>
+                <div id="countdown-overlay" class="absolute inset-0 flex items-center justify-center text-white text-9xl font-bold drop-shadow-lg" style="display: none;"></div>
+            </div>
+        </div>
+
+        <!-- Main Camera UI Controls -->
+        <div id="ui-container" class="absolute inset-0 flex flex-col justify-between">
+            <!-- Top Controls (Flash, Timer, Aspect Ratio, AI) -->
+            <div class="p-4 bg-gradient-to-b from-black/50 to-transparent flex justify-between items-center z-10">
+                <div class="flex items-center gap-6">
+                    <button id="flash-btn" class="control-icon text-white" data-state="auto" title="Flash">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+                        </svg>
+                    </button>
+                    <button id="timer-btn" class="control-icon text-white relative" data-state="0" title="Timer">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        <span id="timer-value-text" class="absolute top-0 right-0 text-xs font-bold text-amber-400"></span>
+                    </button>
+                </div>
+                <div class="flex items-center gap-6">
+                    <button id="aspect-ratio-btn" class="control-icon text-white font-semibold text-sm rounded-md p-1" data-state="4:3" title="Aspect Ratio">4:3</button>
+                    <button id="ai-toggle" class="control-icon text-gray-400" title="AI Assistant">
+                       <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M18 8a3 3 0 0 0-3-3h-2a3 3 0 0 0-3 3v2a3 3 0 0 0 3 3h2a3 3 0 0 0 3-3Z" />
+                            <path d="M12 13h4" />
+                            <path d="M14 22v-3a3 3 0 0 0-3-3H9a3 3 0 0 0-3 3v3" />
+                            <path d="M6 13h-4" />
+                            <path d="M18 13h4" />
+                            <path d="M2 13h2" />
+                            <path d="M20 13h2" />
+                            <path d="M12 5V2" />
+                        </svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- AI Scene Detection Indicator -->
+            <div id="ai-indicator" class="absolute top-16 left-1/2 -translate-x-1/2 bg-black/50 text-white text-xs px-3 py-1.5 rounded-full flex items-center gap-2 opacity-0 transition-opacity duration-300 pointer-events-none">
+                <div id="ai-loading-ring" class="relative h-2 w-2">
+                    <div class="absolute inset-0 bg-amber-300 rounded-full ai-loading-pulse"></div>
+                    <div class="absolute inset-0 bg-amber-300 rounded-full"></div>
+                </div>
+                <span id="ai-scene-text"></span>
+            </div>
+
+            <!-- Bottom Controls (Modes, Shutter, Gallery) -->
+            <div class="w-full p-4 pb-6 bg-gradient-to-t from-black/60 to-transparent z-10 flex flex-col items-center gap-4">
+                <!-- Camera Mode Slider -->
+                <div id="mode-slider" class="mode-slider w-full overflow-x-auto no-scrollbar">
+                    <div class="flex justify-center items-center gap-8 text-sm font-medium">
+                        <button data-mode="pro" class="mode-item text-gray-500 flex-shrink-0">PRO</button>
+                        <button data-mode="photo" class="mode-item text-amber-400 flex-shrink-0">PHOTO</button>
+                        <button data-mode="video" class="mode-item text-gray-500 flex-shrink-0">VIDEO</button>
+                        <button data-mode="portrait" class="mode-item text-gray-500 flex-shrink-0">PORTRAIT</button>
+                        <button data-mode="night" class="mode-item text-gray-500 flex-shrink-0">NIGHT</button>
+                    </div>
+                </div>
+
+                <!-- Main Shutter & Gallery Controls -->
+                <div class="w-full flex justify-between items-center mt-2">
+                    <button id="gallery-btn" class="control-icon w-14 h-14 rounded-full bg-gray-800 border-2 border-gray-600 overflow-hidden relative" title="View last photo">
+                        <img id="gallery-thumbnail" src="https://placehold.co/100x100/1F2937/4B5563?text=Last" class="w-full h-full object-cover" alt="Gallery Thumbnail">
+                        <svg id="gallery-video-icon" class="absolute inset-0 w-full h-full p-4 text-white opacity-0 transition-opacity" viewBox="0 0 24 24" fill="currentColor" stroke="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events: none;">
+                            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                        </svg>
+                    </button>
+
+                    <button id="shutter-btn" class="shutter-outer w-20 h-20 bg-transparent border-4 border-white rounded-full p-1.5" title="Take a picture">
+                        <div id="shutter-inner" class="shutter-inner w-full h-full bg-white rounded-full"></div>
+                    </button>
+
+                    <button id="switch-camera-btn" class="control-icon w-14 h-14 rounded-full bg-gray-800 flex items-center justify-center text-white" title="Switch camera">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-rotate-cw">
+                            <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1.01 6.74 2.8L21 8" />
+                            <path d="M21 3v5h-5" />
+                        </svg>
+                    </button>
+                </div>
+                <!-- Video Recording Information -->
+                <div id="video-info" class="flex items-center gap-2 mt-4 text-white text-sm hidden">
+                    <div id="video-indicator" class="w-3 h-3 bg-red-500 rounded-full"></div>
+                    <span id="video-timer">00:00</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- PRO Mode Controls Panel -->
+        <div id="pro-panel" class="absolute bottom-0 left-0 right-0 bg-black/80 backdrop-blur-sm p-4 rounded-t-2xl z-20 transition-transform duration-300 translate-y-full">
+            <div id="pro-mode-sliders" class="grid grid-cols-5 gap-2 text-center text-xs">
+                <div class="flex flex-col items-center gap-2"> <label class="text-gray-400">ISO</label> <span id="iso-value" class="text-white font-medium">400</span> <input id="iso-slider" type="range" min="100" max="3200" value="400" step="100" class="pro-slider w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer"> </div>
+                <div class="flex flex-col items-center gap-2"> <label class="text-gray-400">S</label> <span id="shutter-value" class="text-white font-medium">1/125</span> <input id="shutter-slider" type="range" min="0" max="18" value="6" step="1" class="pro-slider w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer"> </div>
+                <div class="flex flex-col items-center gap-2"> <label class="text-gray-400">EV</label> <span id="ev-value" class="text-white font-medium">0.0</span> <input id="ev-slider" type="range" min="-2" max="2" value="0" step="0.1" class="pro-slider w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer"> </div>
+                <div class="flex flex-col items-center gap-2"> <label class="text-gray-400">WB</label> <span id="wb-value" class="text-white font-medium">5500K</span> <input id="wb-slider" type="range" min="2000" max="7500" value="5500" step="100" class="pro-slider w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer"> </div>
+                <div class="flex flex-col items-center gap-2"> <label class="text-gray-400">MF</label> <span id="focus-value" class="text-white font-medium">AUTO</span> <input id="focus-slider" type="range" min="0" max="100" value="50" class="pro-slider w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer"> </div>
+            </div>
+            <div id="portrait-mode-slider" class="flex flex-col items-center gap-2 text-center text-xs hidden">
+                <label class="text-gray-400">Background Blur</label>
+                <input id="blur-slider" type="range" min="0" max="20" value="10" class="pro-slider w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer">
+            </div>
+        </div>
+
+        <!-- Gallery Modal -->
+        <div id="gallery-modal" class="modal fixed inset-0 z-50 bg-black/95 flex-col items-center justify-center">
+            <div class="w-full flex-grow relative flex flex-col items-center justify-center p-4">
+                <button id="close-gallery-btn-top" class="absolute top-4 right-4 z-20 text-white bg-black/30 p-2 rounded-full">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+                <img id="gallery-image" class="max-w-[95vw] max-h-[70vh] rounded-lg object-contain transition-transform duration-300 mb-4 hidden">
+                <video id="gallery-video" class="max-w-[95vw] max-h-[70vh] rounded-lg object-contain transition-transform duration-300 mb-4 hidden" controls></video>
+                <div id="gemini-description-container" class="text-white text-sm max-w-lg text-center leading-relaxed font-light mb-4 hidden"></div>
+                <div class="w-full flex justify-between items-center absolute inset-y-1/2 -translate-y-1/2 px-4">
+                    <button id="gallery-prev" class="z-10 text-white bg-black/30 p-3 rounded-full hidden">
+                        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                        </svg>
+                    </button>
+                    <button id="gallery-next" class="z-10 text-white bg-black/30 p-3 rounded-full hidden">
+                        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+            <div class="flex flex-wrap justify-center gap-8 py-8 px-4">
+                <button id="describe-photo-btn" class="control-icon text-black bg-amber-400 font-bold p-4 rounded-full text-sm" title="Get Photo Description">
+                    ✨ Get Photo Description
+                </button>
+                <button id="delete-photo-btn" class="control-icon text-white bg-red-500 p-4 rounded-full" title="Delete Photo">
+                    <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+                    </svg>
+                </button>
+                <button id="close-gallery-btn" class="control-icon text-white bg-white/10 p-4 rounded-full" title="Close Gallery">
+                    <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+                <button id="download-photo-btn" class="control-icon text-white bg-amber-500 p-4 rounded-full" title="Download Photo">
+                    <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+
+            // Replaces the native alert() function with a custom, non-blocking UI message.
+            function showMessage(message) {
+                const messageBox = document.getElementById('message-box');
+                messageBox.textContent = message;
+                messageBox.style.opacity = '1';
+                clearTimeout(messageBox.timeout);
+                messageBox.timeout = setTimeout(() => {
+                    messageBox.style.opacity = '0';
+                }, 3000);
+            }
+
+            // Checks for browser support for the MediaDevices API.
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showMessage('Camera access is not supported on this browser.');
+                return;
+            }
+
+            // Centralized state management for the entire app.
+            const AppState = {
+                currentStream: null,
+                facingMode: 'environment',
+                currentMode: 'photo',
+                isAiActive: false,
+                aiSceneInterval: null,
+                isRecording: false,
+                videoTimerInterval: null,
+                videoTimerSeconds: 0,
+                videoRecorder: null,
+                videoChunks: [],
+                flashStates: ['auto', 'on', 'off'],
+                timerStates: [0, 3, 10],
+                aspectRatios: ['4:3', '16:9', '1:1'],
+                shutterSpeeds: ["1/8000", "1/4000", "1/2000", "1/1000", "1/500", "1/250", "1/125", "1/60", "1/30", "1/15", "1/8", "1/4", "1/2", "1", "2", "4", "8", "15", "30"],
+                photoHistory: [],
+                currentGalleryIndex: 0
+            };
+
+            // Centralized DOM element references for cleaner code.
+            const Elements = {
+                video: document.getElementById('video-feed'),
+                cameraMessage: document.getElementById('camera-message'),
+                shutterBtn: document.getElementById('shutter-btn'),
+                shutterInner: document.getElementById('shutter-inner'),
+                switchCameraBtn: document.getElementById('switch-camera-btn'),
+                canvas: document.getElementById('photo-canvas'),
+                galleryThumbnail: document.getElementById('gallery-thumbnail'),
+                galleryVideoIcon: document.getElementById('gallery-video-icon'),
+                captureFlash: document.getElementById('capture-flash'),
+                proPanel: document.getElementById('pro-panel'),
+                proModeSliders: document.getElementById('pro-mode-sliders'),
+                portraitModeSlider: document.getElementById('portrait-mode-slider'),
+                aiToggle: document.getElementById('ai-toggle'),
+                aiIndicator: document.getElementById('ai-indicator'),
+                aiSceneText: document.getElementById('ai-scene-text'),
+                aiLoadingRing: document.getElementById('ai-loading-ring'),
+                flashBtn: document.getElementById('flash-btn'),
+                timerBtn: document.getElementById('timer-btn'),
+                timerValueText: document.getElementById('timer-value-text'),
+                aspectRatioBtn: document.getElementById('aspect-ratio-btn'),
+                viewfinderContainer: document.getElementById('viewfinder-container'),
+                countdownOverlay: document.getElementById('countdown-overlay'),
+                uiContainer: document.getElementById('ui-container'),
+                galleryBtn: document.getElementById('gallery-btn'),
+                galleryModal: document.getElementById('gallery-modal'),
+                galleryImage: document.getElementById('gallery-image'),
+                galleryVideo: document.getElementById('gallery-video'),
+                galleryPrevBtn: document.getElementById('gallery-prev'),
+                galleryNextBtn: document.getElementById('gallery-next'),
+                closeGalleryBtn: document.getElementById('close-gallery-btn'),
+                closeGalleryBtnTop: document.getElementById('close-gallery-btn-top'),
+                downloadPhotoBtn: document.getElementById('download-photo-btn'),
+                deletePhotoBtn: document.getElementById('delete-photo-btn'),
+                videoInfo: document.getElementById('video-info'),
+                videoIndicator: document.getElementById('video-indicator'),
+                videoTimer: document.getElementById('video-timer'),
+                describePhotoBtn: document.getElementById('describe-photo-btn'),
+                geminiDescriptionContainer: document.getElementById('gemini-description-container'),
+                isoSlider: document.getElementById('iso-slider'),
+                shutterSlider: document.getElementById('shutter-slider'),
+                evSlider: document.getElementById('ev-slider'),
+                wbSlider: document.getElementById('wb-slider'),
+                focusSlider: document.getElementById('focus-slider'),
+                blurSlider: document.getElementById('blur-slider')
+            };
+
+            // Main class to encapsulate all camera functionality.
+            class CameraApp {
+                constructor() {
+                    this.initCamera();
+                    this.setupEventListeners();
+                    this.setActiveMode('photo');
+                    this.updateGalleryThumbnail();
+                    
+                    // Initial setup of UI based on state
+                    Elements.uiContainer.style.opacity = '1';
+                }
+
+                // Initializes the camera stream based on the facing mode.
+                async initCamera() {
+                    if (AppState.currentStream) {
+                        AppState.currentStream.getTracks().forEach(track => track.stop());
+                    }
+
+                    try {
+                        const devices = await navigator.mediaDevices.enumerateDevices();
+                        const videoInputs = devices.filter(d => d.kind === 'videoinput');
+                        Elements.switchCameraBtn.classList.toggle('hidden', videoInputs.length < 2);
+                    } catch (err) {
+                        console.error("Error enumerating devices:", err);
+                    }
+
+                    try {
+                        AppState.currentStream = await navigator.mediaDevices.getUserMedia({
+                            video: { facingMode: AppState.facingMode },
+                            audio: true
+                        });
+                        
+                        Elements.video.srcObject = AppState.currentStream;
+                        await Elements.video.play();
+                        Elements.cameraMessage.classList.add('hidden');
+                    } catch (err) {
+                        console.error("Error accessing camera:", err);
+                        showMessage("Camera access denied or unavailable. Please check your permissions.");
+                        Elements.cameraMessage.classList.remove('hidden');
+                        Elements.uiContainer.style.opacity = '0.5';
+                    }
+                }
+
+                // Toggles the camera between front and back facing modes.
+                switchCamera() {
+                    AppState.facingMode = AppState.facingMode === 'environment' ? 'user' : 'environment';
+                    this.initCamera();
+                }
+
+                // Handles the shutter button action based on the current mode.
+                handleShutterAction() {
+                    Elements.shutterBtn.classList.add('shutter-btn-disabled');
+
+                    if (AppState.currentMode === 'video') {
+                        this.toggleVideoRecording();
+                        Elements.shutterBtn.classList.remove('shutter-btn-disabled');
+                    } else {
+                        const timerDelay = parseInt(Elements.timerBtn.dataset.state, 10);
+                        if (timerDelay > 0) {
+                            this.runCountdown(timerDelay, () => {
+                                this.captureImage();
+                                Elements.shutterBtn.classList.remove('shutter-btn-disabled');
+                            });
+                        } else {
+                            this.captureImage();
+                            Elements.shutterBtn.classList.remove('shutter-btn-disabled');
+                        }
+                    }
+                }
+
+                // Captures a still image from the video feed and saves it.
+                captureImage = () => {
+                    this.triggerFlash();
+                    const context = Elements.canvas.getContext('2d');
+                    const aspectRatio = Elements.aspectRatioBtn.dataset.state;
+                    
+                    let canvasWidth, canvasHeight;
+                    const videoWidth = Elements.video.videoWidth;
+                    const videoHeight = Elements.video.videoHeight;
+                    const videoRatio = videoWidth / videoHeight;
+
+                    const targetRatios = {
+                        '4:3': 4 / 3,
+                        '16:9': 16 / 9,
+                        '1:1': 1 / 1
+                    };
+                    const targetRatio = targetRatios[aspectRatio];
+
+                    if (videoRatio > targetRatio) {
+                        canvasHeight = 1080;
+                        canvasWidth = canvasHeight * targetRatio;
+                    } else {
+                        canvasWidth = 1080;
+                        canvasHeight = canvasWidth / targetRatio;
+                    }
+
+                    Elements.canvas.width = canvasWidth;
+                    Elements.canvas.height = canvasHeight;
+
+                    const scale = Math.max(canvasWidth / videoWidth, canvasHeight / videoHeight);
+                    const x = (videoWidth / 2) - (canvasWidth / 2) / scale;
+                    const y = (videoHeight / 2) - (canvasHeight / 2) / scale;
+
+                    context.drawImage(Elements.video, x, y, canvasWidth / scale, canvasHeight / scale, 0, 0, canvasWidth, canvasHeight);
+
+                    const newPhotoDataUrl = Elements.canvas.toDataURL('image/jpeg', 0.9);
+                    AppState.photoHistory.unshift({ type: 'photo', url: newPhotoDataUrl, description: '' });
+                    this.updateGalleryThumbnail();
+                    showMessage("Photo captured!");
+                }
+
+                // Starts or stops video recording.
+                toggleVideoRecording = () => {
+                    AppState.isRecording = !AppState.isRecording;
+                    if (AppState.isRecording) {
+                        AppState.videoChunks = [];
+                        const options = { mimeType: 'video/webm; codecs=vp9' };
+                        AppState.videoRecorder = new MediaRecorder(AppState.currentStream, options);
+
+                        AppState.videoRecorder.ondataavailable = event => {
+                            if (event.data.size > 0) {
+                                AppState.videoChunks.push(event.data);
+                            }
+                        };
+                        AppState.videoRecorder.onstop = () => {
+                            const videoBlob = new Blob(AppState.videoChunks, { type: 'video/webm' });
+                            const videoUrl = URL.createObjectURL(videoBlob);
+                            AppState.photoHistory.unshift({ type: 'video', url: videoUrl, description: '' });
+                            this.updateGalleryThumbnail();
+                            showMessage("Video saved!");
+                        };
+
+                        AppState.videoRecorder.start();
+                        this.triggerFlash();
+                        Elements.shutterInner.classList.replace('rounded-full', 'rounded-lg');
+                        Elements.shutterInner.style.backgroundColor = 'red';
+                        Elements.videoInfo.classList.remove('hidden');
+                        Elements.videoIndicator.classList.add('record-pulse');
+                        this.startVideoTimer();
+                    } else {
+                        if (AppState.videoRecorder && AppState.videoRecorder.state !== 'inactive') {
+                            AppState.videoRecorder.stop();
+                        }
+                        Elements.shutterInner.classList.replace('rounded-lg', 'rounded-full');
+                        Elements.shutterInner.style.backgroundColor = 'white';
+                        Elements.videoInfo.classList.add('hidden');
+                        Elements.videoIndicator.classList.remove('record-pulse');
+                        this.stopVideoTimer();
+                    }
+                }
+
+                // Manages the video recording timer display.
+                startVideoTimer() {
+                    AppState.videoTimerSeconds = 0;
+                    AppState.videoTimerInterval = setInterval(() => {
+                        AppState.videoTimerSeconds++;
+                        const minutes = Math.floor(AppState.videoTimerSeconds / 60).toString().padStart(2, '0');
+                        const seconds = (AppState.videoTimerSeconds % 60).toString().padStart(2, '0');
+                        Elements.videoTimer.textContent = `${minutes}:${seconds}`;
+                    }, 1000);
+                }
+
+                stopVideoTimer() {
+                    clearInterval(AppState.videoTimerInterval);
+                    Elements.videoTimer.textContent = '00:00';
+                }
+
+                // Triggers a visual flash effect.
+                triggerFlash() {
+                    const flashState = Elements.flashBtn.dataset.state;
+                    if (flashState === 'on' || (flashState === 'auto' && Math.random() < 0.5)) {
+                        Elements.captureFlash.style.opacity = '0.8';
+                        setTimeout(() => Elements.captureFlash.style.opacity = '0', 200);
+                    }
+                }
+
+                // Runs a countdown timer before capturing a photo.
+                runCountdown(seconds, callback) {
+                    Elements.shutterBtn.disabled = true;
+                    Elements.countdownOverlay.style.display = 'flex';
+                    let counter = seconds;
+                    Elements.countdownOverlay.textContent = counter;
+
+                    const interval = setInterval(() => {
+                        counter--;
+                        if (counter > 0) {
+                            Elements.countdownOverlay.textContent = counter;
+                            Elements.countdownOverlay.classList.remove('countdown-pop');
+                            void Elements.countdownOverlay.offsetWidth; // Trigger reflow
+                            Elements.countdownOverlay.classList.add('countdown-pop');
+                        } else {
+                            clearInterval(interval);
+                            Elements.countdownOverlay.style.display = 'none';
+                            Elements.shutterBtn.disabled = false;
+                            callback();
+                        }
+                    }, 1000);
+                }
+
+                // Changes the active camera mode (e.g., photo, video, pro).
+                setActiveMode(newMode) {
+                    if (AppState.isRecording) {
+                        showMessage("Please stop recording before changing modes.");
+                        return;
+                    }
+                    AppState.currentMode = newMode;
+                    document.querySelectorAll('.mode-item').forEach(btn => {
+                        btn.classList.toggle('text-amber-400', btn.dataset.mode === newMode);
+                        btn.classList.toggle('text-gray-500', btn.dataset.mode !== newMode);
+                    });
+                    
+                    const isPhotoMode = ['photo', 'night', 'portrait'].includes(newMode);
+                    Elements.shutterInner.classList.toggle('bg-white', isPhotoMode);
+                    Elements.shutterInner.style.backgroundColor = isPhotoMode ? 'white' : 'red';
+                    Elements.shutterInner.classList.toggle('rounded-full', isPhotoMode);
+                    Elements.shutterInner.classList.toggle('rounded-lg', !isPhotoMode);
+
+                    Elements.shutterBtn.title = newMode === 'video' ? 'Start/Stop recording' : 'Take a picture';
+                    Elements.videoInfo.classList.toggle('hidden', newMode !== 'video');
+                    Elements.proPanel.classList.toggle('translate-y-full', newMode !== 'pro' && newMode !== 'portrait');
+                    Elements.proModeSliders.classList.toggle('hidden', newMode !== 'pro');
+                    Elements.portraitModeSlider.classList.toggle('hidden', newMode !== 'portrait');
+
+                    if (newMode === 'night' || newMode === 'portrait' || newMode === 'pro') {
+                       this.activateAI();
+                    } else {
+                       this.deactivateAI();
+                    }
+                }
+
+                // Updates the gallery thumbnail with the most recent photo/video.
+                updateGalleryThumbnail() {
+                    if (AppState.photoHistory.length > 0) {
+                        const lastItem = AppState.photoHistory[0];
+                        Elements.galleryThumbnail.src = lastItem.url;
+                        Elements.galleryVideoIcon.style.opacity = lastItem.type === 'video' ? '1' : '0';
+                        Elements.galleryBtn.title = lastItem.type === 'video' ? 'View last video' : 'View last photo';
+                    } else {
+                        Elements.galleryThumbnail.src = "https://placehold.co/100x100/1F2937/4B5563?text=Last";
+                        Elements.galleryVideoIcon.style.opacity = '0';
+                        Elements.galleryBtn.title = 'View gallery';
+                    }
+                }
+
+                // Opens the gallery modal and displays the last captured item.
+                openGallery() {
+                    if (AppState.photoHistory.length === 0) {
+                        showMessage("No photos or videos captured yet.");
+                        return;
+                    }
+                    AppState.currentGalleryIndex = 0;
+                    this.showGalleryItem(AppState.currentGalleryIndex);
+                    Elements.galleryModal.classList.add('open');
+                }
+
+                // Displays a specific item from the photo history in the gallery.
+                showGalleryItem(index) {
+                    const item = AppState.photoHistory[index];
+                    if (!item) return;
+
+                    Elements.galleryImage.classList.add('hidden');
+                    Elements.galleryVideo.classList.add('hidden');
+                    Elements.geminiDescriptionContainer.classList.add('hidden');
+
+                    if (item.type === 'photo') {
+                        Elements.galleryImage.src = item.url;
+                        Elements.galleryImage.classList.remove('hidden');
+                        Elements.downloadPhotoBtn.classList.remove('hidden');
+                        Elements.describePhotoBtn.classList.remove('hidden');
+                    } else if (item.type === 'video') {
+                        Elements.galleryVideo.src = item.url;
+                        Elements.galleryVideo.load();
+                        Elements.galleryVideo.play();
+                        Elements.galleryVideo.classList.remove('hidden');
+                        Elements.downloadPhotoBtn.classList.add('hidden');
+                        Elements.describePhotoBtn.classList.add('hidden');
+                    }
+
+                    if (item.description) {
+                        Elements.geminiDescriptionContainer.textContent = item.description;
+                        Elements.geminiDescriptionContainer.classList.remove('hidden');
+                    }
+
+                    Elements.galleryPrevBtn.classList.toggle('hidden', index === AppState.photoHistory.length - 1);
+                    Elements.galleryNextBtn.classList.toggle('hidden', index === 0);
+                }
+
+                // Navigates to the next or previous item in the gallery.
+                navigateGallery(direction) {
+                    let newIndex = AppState.currentGalleryIndex + direction;
+                    if (newIndex >= 0 && newIndex < AppState.photoHistory.length) {
+                        AppState.currentGalleryIndex = newIndex;
+                        this.showGalleryItem(AppState.currentGalleryIndex);
+                    }
+                }
+
+                // Downloads the currently viewed photo.
+                downloadPhoto() {
+                    const item = AppState.photoHistory[AppState.currentGalleryIndex];
+                    if (!item || item.type !== 'photo') return;
+                    const a = document.createElement('a');
+                    a.href = item.url;
+                    a.download = `proshot_photo_${Date.now()}.jpg`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    showMessage("Photo downloaded!");
+                }
+
+                // Deletes the currently viewed photo/video.
+                deletePhoto() {
+                    const confirmDelete = true; // Placeholder for a custom confirmation modal
+                    if (confirmDelete) {
+                        AppState.photoHistory.splice(AppState.currentGalleryIndex, 1);
+                        this.updateGalleryThumbnail();
+                        if (AppState.photoHistory.length === 0) {
+                            this.closeGallery();
+                            showMessage("Gallery is now empty.");
+                        } else {
+                            AppState.currentGalleryIndex = Math.max(0, AppState.currentGalleryIndex - 1);
+                            this.showGalleryItem(AppState.currentGalleryIndex);
+                            showMessage("Item deleted.");
+                        }
+                    }
+                }
+
+                // Closes the gallery modal.
+                closeGallery() {
+                    Elements.galleryModal.classList.remove('open');
+                    Elements.galleryVideo.pause();
+                }
+
+                // Activates the AI scene detection feature.
+                activateAI() {
+                    if (AppState.isAiActive) return;
+                    AppState.isAiActive = true;
+                    Elements.aiToggle.classList.add('text-amber-400');
+                    Elements.aiToggle.classList.remove('text-gray-400');
+                    Elements.aiIndicator.style.opacity = '1';
+                    showMessage("AI Assistant activated.");
+                    this.startAiSceneDetection();
+                }
+
+                // Deactivates the AI scene detection feature.
+                deactivateAI() {
+                    if (!AppState.isAiActive) return;
+                    AppState.isAiActive = false;
+                    Elements.aiToggle.classList.remove('text-amber-400');
+                    Elements.aiToggle.classList.add('text-gray-400');
+                    Elements.aiIndicator.style.opacity = '0';
+                    clearInterval(AppState.aiSceneInterval);
+                    showMessage("AI Assistant deactivated.");
+                }
+
+                // Simulates AI scene detection by calling a model every 3 seconds.
+                startAiSceneDetection() {
+                    clearInterval(AppState.aiSceneInterval);
+                    AppState.aiSceneInterval = setInterval(async () => {
+                        const scene = await this.getAiSceneDescription();
+                        Elements.aiSceneText.textContent = scene;
+                    }, 3000);
+                }
+
+                // Calls the Gemini API to get a description of the current video frame.
+                async getAiSceneDescription() {
+                    const context = Elements.canvas.getContext('2d');
+                    Elements.canvas.width = Elements.video.videoWidth;
+                    Elements.canvas.height = Elements.video.videoHeight;
+                    context.drawImage(Elements.video, 0, 0, Elements.video.videoWidth, Elements.video.videoHeight);
+                    const base64Data = Elements.canvas.toDataURL('image/jpeg', 0.5).split(',')[1];
+
+                    const prompt = "Briefly describe the scene or primary subject in this image in one or two words. For example: 'Outdoor Landscape', 'Group Photo', 'Food', 'Pet'."
+                    
+                    const payload = {
+                        contents: [{
+                            parts: [
+                                { text: prompt },
+                                {
+                                    inlineData: {
+                                        mimeType: "image/jpeg",
+                                        data: base64Data
+                                    }
+                                }
+                            ]
+                        }],
+                    };
+
+                    const apiKey = "";
+                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+                    try {
+                        const response = await fetch(apiUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+                        if (!response.ok) {
+                            throw new Error(`API call failed with status: ${response.status}`);
+                        }
+                        const result = await response.json();
+                        const text = result?.candidates?.[0]?.content?.parts?.[0]?.text || "Unknown scene";
+                        return text;
+                    } catch (error) {
+                        console.error("Error getting AI description:", error);
+                        return "AI Offline";
+                    }
+                }
+
+                // Calls the Gemini API to get a detailed description of a captured photo.
+                async getAiPhotoDescription() {
+                    const item = AppState.photoHistory[AppState.currentGalleryIndex];
+                    if (!item || item.type !== 'photo' || item.description) {
+                        showMessage("This item is not a photo or already has a description.");
+                        return;
+                    }
+
+                    Elements.describePhotoBtn.textContent = 'Analyzing...';
+                    Elements.describePhotoBtn.disabled = true;
+
+                    const base64Data = item.url.split(',')[1];
+                    const prompt = "Provide a concise, detailed, and professional description of the photo. Focus on the main subject, lighting, composition, and any notable details. Avoid conversational language.";
+                    
+                    const payload = {
+                        contents: [{
+                            parts: [
+                                { text: prompt },
+                                {
+                                    inlineData: {
+                                        mimeType: "image/jpeg",
+                                        data: base64Data
+                                    }
+                                }
+                            ]
+                        }],
+                    };
+                    
+                    const apiKey = "";
+                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+                    
+                    try {
+                        const response = await fetch(apiUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+                        if (!response.ok) {
+                            throw new Error(`API call failed with status: ${response.status}`);
+                        }
+                        const result = await response.json();
+                        const text = result?.candidates?.[0]?.content?.parts?.[0]?.text || "Description not available.";
+                        item.description = text;
+                        this.showGalleryItem(AppState.currentGalleryIndex);
+                        showMessage("Description generated!");
+                    } catch (error) {
+                        console.error("Error getting photo description:", error);
+                        showMessage("Failed to get description. Try again later.");
+                    } finally {
+                        Elements.describePhotoBtn.textContent = '✨ Get Photo Description';
+                        Elements.describePhotoBtn.disabled = false;
+                    }
+                }
+
+                // Sets up all event listeners for the UI elements.
+                setupEventListeners() {
+                    // Camera Modes
+                    document.querySelectorAll('.mode-item').forEach(btn => {
+                        btn.addEventListener('click', () => this.setActiveMode(btn.dataset.mode));
+                    });
+
+                    // Shutter Button
+                    Elements.shutterBtn.addEventListener('click', () => this.handleShutterAction());
+
+                    // Switch Camera
+                    Elements.switchCameraBtn.addEventListener('click', () => this.switchCamera());
+
+                    // Flash Toggle
+                    Elements.flashBtn.addEventListener('click', () => {
+                        const currentState = Elements.flashBtn.dataset.state;
+                        const nextStateIndex = (AppState.flashStates.indexOf(currentState) + 1) % AppState.flashStates.length;
+                        const nextState = AppState.flashStates[nextStateIndex];
+                        Elements.flashBtn.dataset.state = nextState;
+                        const iconColor = nextState === 'off' ? 'text-gray-400' : 'text-white';
+                        Elements.flashBtn.className = `control-icon ${iconColor}`;
+                        showMessage(`Flash: ${nextState}`);
+                    });
+
+                    // Timer Toggle
+                    Elements.timerBtn.addEventListener('click', () => {
+                        const currentState = parseInt(Elements.timerBtn.dataset.state, 10);
+                        const nextStateIndex = (AppState.timerStates.indexOf(currentState) + 1) % AppState.timerStates.length;
+                        const nextState = AppState.timerStates[nextStateIndex];
+                        Elements.timerBtn.dataset.state = nextState;
+                        if (nextState > 0) {
+                            Elements.timerValueText.textContent = `${nextState}s`;
+                            Elements.timerValueText.classList.remove('opacity-0');
+                        } else {
+                            Elements.timerValueText.classList.add('opacity-0');
+                        }
+                        showMessage(`Timer: ${nextState === 0 ? 'Off' : nextState + 's'}`);
+                    });
+
+                    // Aspect Ratio Toggle
+                    Elements.aspectRatioBtn.addEventListener('click', () => {
+                        const currentState = Elements.aspectRatioBtn.dataset.state;
+                        const nextStateIndex = (AppState.aspectRatios.indexOf(currentState) + 1) % AppState.aspectRatios.length;
+                        const nextState = AppState.aspectRatios[nextStateIndex];
+                        Elements.aspectRatioBtn.dataset.state = nextState;
+                        Elements.aspectRatioBtn.textContent = nextState;
+                        Elements.viewfinderContainer.className = `w-full transition-all duration-300 aspect-${nextState.replace(':', '-')}`;
+                        showMessage(`Aspect Ratio: ${nextState}`);
+                    });
+
+                    // AI Toggle
+                    Elements.aiToggle.addEventListener('click', () => {
+                        if (AppState.isAiActive) {
+                            this.deactivateAI();
+                        } else {
+                            this.activateAI();
+                        }
+                    });
+
+                    // Pro Mode Sliders
+                    Elements.isoSlider.addEventListener('input', (e) => document.getElementById('iso-value').textContent = e.target.value);
+                    Elements.shutterSlider.addEventListener('input', (e) => {
+                        document.getElementById('shutter-value').textContent = AppState.shutterSpeeds[e.target.value];
+                    });
+                    Elements.evSlider.addEventListener('input', (e) => document.getElementById('ev-value').textContent = parseFloat(e.target.value).toFixed(1));
+                    Elements.wbSlider.addEventListener('input', (e) => document.getElementById('wb-value').textContent = e.target.value + 'K');
+                    Elements.focusSlider.addEventListener('input', (e) => document.getElementById('focus-value').textContent = e.target.value === '50' ? 'AUTO' : 'MANUAL');
+
+                    // Gallery & Modal
+                    Elements.galleryBtn.addEventListener('click', () => this.openGallery());
+                    Elements.closeGalleryBtn.addEventListener('click', () => this.closeGallery());
+                    Elements.closeGalleryBtnTop.addEventListener('click', () => this.closeGallery());
+                    Elements.galleryPrevBtn.addEventListener('click', () => this.navigateGallery(1));
+                    Elements.galleryNextBtn.addEventListener('click', () => this.navigateGallery(-1));
+                    Elements.downloadPhotoBtn.addEventListener('click', () => this.downloadPhoto());
+                    Elements.deletePhotoBtn.addEventListener('click', () => this.deletePhoto());
+                    Elements.describePhotoBtn.addEventListener('click', () => this.getAiPhotoDescription());
+                }
+            }
+
+            new CameraApp();
+        });
+    </script>
+</body>
+</html>
